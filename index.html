@@ -131,7 +131,7 @@ const STORE='dashcam_iphone_v1';
 const DB_NAME='dashcam_iphone_db';
 const DB_STORE='clips';
 let settings=loadSettings();
-let cameraStream=null, capture=null, pendingClip=null, clipURLs=[];
+let cameraStream=null, capture=null, pendingClip=null, activePreview=null, previewGeneration=0;
 let recording=false, endedAt=0, startedAt=0, renderId=null, timerId=null, gpsWatch=null, wakeLock=null;
 let cameraFacing='environment', cameraGeneration=0, gpsGeneration=0, wakeGeneration=0, clipRenderGeneration=0, cameraStarting=false;
 let trip={speed:null,maxSpeed:null,distanceM:0,lastPos:null,lastFixTime:0,avgSpeed:null,accuracy:null};
@@ -165,6 +165,7 @@ async function disableWake(){
   try{if(lock)await lock.release()}catch(_){}
 }
 function markHidden(){
+  closePreview();
   if(!recording&&!cameraStarting&&!cameraStream)return;
   if(recording)stopRecording(true);
   stopCamera('توقفت الكاميرا عند مغادرة التطبيق');
@@ -387,29 +388,67 @@ async function persistPending(){
 
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains(DB_STORE))db.createObjectStore(DB_STORE,{keyPath:'id'})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function dbPut(meta,blob){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(Object.assign({},meta,{blob}));tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
-async function dbAll(){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readonly');const req=tx.objectStore(DB_STORE).getAll();req.onsuccess=()=>{db.close();res(req.result.sort((a,b)=>b.id-a.id))};req.onerror=()=>{db.close();rej(req.error)}})}
+async function dbList(){
+  const db=await openDB();
+  return new Promise((res,rej)=>{
+    const tx=db.transaction(DB_STORE,'readonly'),rows=[],req=tx.objectStore(DB_STORE).openCursor(null,'prev');
+    req.onsuccess=()=>{const cursor=req.result;if(!cursor)return;const {blob,...meta}=cursor.value;rows.push(meta);cursor.continue()};
+    tx.oncomplete=()=>{db.close();res(rows)};
+    tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('read aborted'))};
+  });
+}
+async function getClip(id){
+  const db=await openDB();
+  return new Promise((res,rej)=>{
+    const tx=db.transaction(DB_STORE,'readonly'),req=tx.objectStore(DB_STORE).get(Number(id));
+    tx.oncomplete=()=>{db.close();res(req.result)};
+    tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('read aborted'))};
+  });
+}
 async function dbDelete(id){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).delete(id);tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
 async function dbClear(){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).clear();tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
 function humanSize(n){if(!n)return'0 MB';return (n/1024/1024).toFixed(1)+' MB'}
 async function renderClips(){
   const list=$('clipsList'),generation=++clipRenderGeneration;let rows;
-  try{rows=await dbAll()}catch(_){if(generation===clipRenderGeneration)list.textContent='تعذر قراءة الفيديوهات المحفوظة';return}
+  closePreview();
+  try{rows=await dbList()}catch(_){if(generation===clipRenderGeneration)list.textContent='تعذر قراءة الفيديوهات المحفوظة';return}
   if(generation!==clipRenderGeneration)return;
-  clipURLs.forEach(url=>URL.revokeObjectURL(url));clipURLs=[];
   if(!rows.length){list.innerHTML='<div class="empty">لا توجد فيديوهات بعد</div>';return}
   list.innerHTML='';
   rows.forEach(c=>{
-    const url=URL.createObjectURL(c.blob);clipURLs.push(url);
     const div=document.createElement('div');div.className='clipItem';
     const d=new Date(c.created);
     div.innerHTML=`<div class="clipTop"><b>${d.toLocaleDateString('ar-JO-u-nu-latn')} — ${d.toLocaleTimeString('ar-JO-u-nu-latn',{hour:'2-digit',minute:'2-digit'})}</b><span class="badge">${humanSize(c.size)}</span></div>
       <div class="clipMeta">المدة ${fmtClock(c.durationMs||0)} • المسافة ${c.distanceKm==null?'—':Number(c.distanceKm).toFixed(2)} كم • أعلى سرعة ${c.maxSpeed??'—'} كم/س • متوسط ${c.avgSpeed??'—'} كم/س${c.interrupted?' • انتهى بسبب انقطاع':''}</div>
-      <video class="videoMini" controls playsinline preload="metadata" src="${url}"></video>
-      <div class="clipActions"><button class="light" data-download="${c.id}">تنزيل</button><button data-share="${c.id}">مشاركة</button><button class="danger" data-delete="${c.id}">حذف</button></div>`;
+      <div class="clipPreview"></div>
+      <div class="clipActions"><button class="dark" aria-expanded="false" data-preview="${c.id}">معاينة</button><button class="light" data-download="${c.id}">تنزيل</button><button data-share="${c.id}">مشاركة</button><button class="danger" data-delete="${c.id}">حذف</button></div>`;
     list.appendChild(div);
   });
 }
-async function getClip(id){const rows=await dbAll();return rows.find(x=>String(x.id)===String(id))}
+function closePreview(){
+  previewGeneration++;
+  if(!activePreview)return;
+  const {video,url,button}=activePreview;activePreview=null;
+  video.pause();video.removeAttribute('src');video.load();video.remove();URL.revokeObjectURL(url);
+  button.setAttribute('aria-expanded','false');button.textContent='معاينة';
+}
+async function previewClip(button){
+  const wasOpen=activePreview?.button===button;
+  closePreview();
+  if(wasOpen)return;
+  const generation=previewGeneration;
+  try{
+    const c=await getClip(button.dataset.preview);
+    if(generation!==previewGeneration||!button.isConnected||document.visibilityState!=='visible')return;
+    if(!(c?.blob instanceof Blob)||!c.blob.size){toast('المقطع غير متاح للمعاينة');return}
+    const video=document.createElement('video');video.className='videoMini';video.controls=true;video.playsInline=true;video.preload='metadata';
+    const url=URL.createObjectURL(c.blob);
+    activePreview={video,url,button};
+    video.addEventListener('error',()=>{if(activePreview?.video===video)toast('تعذرت المعاينة؛ جرّب تنزيل المقطع')},{once:true});
+    video.src=url;button.closest('.clipItem').querySelector('.clipPreview').appendChild(video);
+    button.setAttribute('aria-expanded','true');button.textContent='إغلاق المعاينة';
+  }catch(_){if(generation===previewGeneration)toast('تعذر فتح الفيديو')}
+}
 function downloadBlob(blob,name){
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;document.body.appendChild(link);link.click();
   setTimeout(()=>{URL.revokeObjectURL(link.href);link.remove()},30000);
@@ -426,11 +465,11 @@ async function shareClip(id){
   }catch(err){if(err.name!=='AbortError')toast('تعذرت المشاركة؛ جرّب تنزيل المقطع أولًا')}
 }
 
-function show(id){document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current')});$(id).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).setAttribute('aria-current','page');window.scrollTo(0,0);if(id==='clips')renderClips();}
+function show(id){if(id!=='clips'){clipRenderGeneration++;closePreview()}document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current')});$(id).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).setAttribute('aria-current','page');window.scrollTo(0,0);if(id==='clips')renderClips();}
 function boot(){loadForm();renderClips();stopCamera('جاهز');updateStats();if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js').catch(()=>{}));}
 $('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('downloadRecoveryBtn').onclick=()=>{if(pendingClip)downloadBlob(pendingClip.blob,pendingClip.meta.name)};$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
 $('clearClips').onclick=async()=>{if(confirm('مسح كل الفيديوهات؟')){await dbClear();renderClips();toast('تم مسح الفيديوهات')}};
-$('clipsList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.download)downloadClip(b.dataset.download);if(b.dataset.share)shareClip(b.dataset.share);if(b.dataset.delete&&confirm('حذف هذا الفيديو؟')){await dbDelete(Number(b.dataset.delete));renderClips();}});
+$('clipsList').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.preview){previewClip(b);return}if(b.dataset.download)downloadClip(b.dataset.download);if(b.dataset.share)shareClip(b.dataset.share);if(b.dataset.delete&&confirm('حذف هذا الفيديو؟')){await dbDelete(Number(b.dataset.delete));renderClips();}});
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t.dataset.tab));
 boot();
 </script>
