@@ -33,8 +33,9 @@
     button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #0369a1;outline-offset:3px}
     button:not(.light):not(.dark):not(.danger):not(.tab){background:linear-gradient(135deg,#075985,#036982)}button.danger{background:#b91c1c}
     #recoveryActions[hidden]{display:none}
-    .libraryOverview{display:grid;gap:6px;margin:10px 0 14px}.libraryOverview .field{margin-bottom:0}.libraryOverview select{min-height:44px}.clipActions{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:540px){.clipActions{grid-template-columns:repeat(4,minmax(0,1fr))}}
+    .libraryOverview{display:grid;gap:6px;margin:10px 0 14px}.libraryOverview .field{margin-bottom:0}.libraryOverview select{min-height:44px}.clipActions{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:540px){.clipActions{grid-template-columns:repeat(5,minmax(0,1fr))}}
     @media(max-width:560px){.top{gap:8px}.brand{gap:9px}.hero{padding:14px}.speedCircle{width:123px;height:123px;margin:12px auto}.speedInner{width:99px;height:99px}.speedNum{font-size:34px}.speedUnit{font-size:11px}.pill{padding:6px 8px;font-size:11px}h1{font-size:20px}}
+    .clipActions button[data-protect][aria-pressed=true],.protectedBadge{background:#fef3c7;color:#854d0e}.clipBadgeGroup{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}.clipTop{gap:6px;flex-wrap:wrap}
     @media(prefers-reduced-motion:reduce){.recDot:before{animation:none}}
   </style>
 </head>
@@ -92,9 +93,10 @@
 
   <section id="clips" class="page">
     <div class="panel">
-      <div class="sectionTitle"><h2>الفيديوهات المحفوظة</h2><button id="clearClips" class="light" disabled style="padding:9px 12px" aria-describedby="clipsStatus">مسح الكل</button></div>
+      <div class="sectionTitle"><h2>الفيديوهات المحفوظة</h2><button id="clearClips" class="light" disabled style="padding:9px 12px" aria-describedby="clipsStatus">حذف غير المحمي</button></div>
       <div class="libraryOverview">
-        <div class="field"><label for="clipFilter">حالة المقاطع</label><select id="clipFilter" aria-controls="clipsList"><option value="all">كل المقاطع</option><option value="normal">غير موسومة بانقطاع</option><option value="interrupted">انتهت بسبب انقطاع</option></select></div>
+        <div class="field"><label for="clipFilter">حالة المقاطع</label><select id="clipFilter" aria-controls="clipsList"><option value="all">كل المقاطع</option><option value="normal">غير موسومة بانقطاع</option><option value="interrupted">انتهت بسبب انقطاع</option><option value="protected">المقاطع المحمية</option></select></div>
+        <p class="notice">الحماية تمنع الحذف من داخل التطبيق فقط. نزّل المقاطع المهمة للاحتفاظ بنسخة خارج المتصفح.</p>
         <p id="clipsStatus" class="notice" role="status">جارٍ قراءة المقاطع المحلية…</p>
       </div>
       <div id="clipsList"><div class="empty">لا توجد فيديوهات بعد</div></div>
@@ -134,7 +136,7 @@
 const $=id=>document.getElementById(id);
 const STORE='dashcam_iphone_v1';
 const DB_NAME='dashcam_iphone_db';
-const DB_STORE='clips';
+const DB_STORE='clips', DB_PROTECTED='protectedClips';
 let settings=loadSettings();
 let cameraStream=null, capture=null, pendingClip=null, activePreview=null, previewGeneration=0;
 let recording=false, endedAt=0, startedAt=0, renderId=null, timerId=null, gpsWatch=null, wakeLock=null;
@@ -391,14 +393,29 @@ async function persistPending(){
   }finally{clip.saving=false;$('retrySaveBtn').disabled=false;syncControls()}
 }
 
-function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains(DB_STORE))db.createObjectStore(DB_STORE,{keyPath:'id'})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function openDB(){
+  return new Promise((resolve,reject)=>{
+    const req=indexedDB.open(DB_NAME,2);let blocked=false;
+    req.onupgradeneeded=()=>{
+      const db=req.result;
+      if(!db.objectStoreNames.contains(DB_STORE))db.createObjectStore(DB_STORE,{keyPath:'id'});
+      if(!db.objectStoreNames.contains(DB_PROTECTED))db.createObjectStore(DB_PROTECTED);
+    };
+    req.onblocked=()=>{blocked=true;reject(new Error('database upgrade blocked by another tab'))};
+    req.onsuccess=()=>{
+      const db=req.result;db.onversionchange=()=>db.close();
+      if(blocked)db.close();else resolve(db);
+    };
+    req.onerror=()=>reject(req.error);
+  });
+}
 async function dbPut(meta,blob){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).put(Object.assign({},meta,{blob}));tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
 async function dbList(){
   const db=await openDB();
   return new Promise((res,rej)=>{
-    const tx=db.transaction(DB_STORE,'readonly'),rows=[],req=tx.objectStore(DB_STORE).openCursor(null,'prev');
+    const tx=db.transaction([DB_STORE,DB_PROTECTED],'readonly'),rows=[],marks=tx.objectStore(DB_PROTECTED).getAllKeys(),req=tx.objectStore(DB_STORE).openCursor(null,'prev');
     req.onsuccess=()=>{const cursor=req.result;if(!cursor)return;const {blob,...meta}=cursor.value;rows.push(meta);cursor.continue()};
-    tx.oncomplete=()=>{db.close();res(rows)};
+    tx.oncomplete=()=>{db.close();const protectedIds=new Set(marks.result);res(rows.map(meta=>({...meta,protected:protectedIds.has(meta.id)})))};
     tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('read aborted'))};
   });
 }
@@ -410,8 +427,29 @@ async function getClip(id){
     tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('read aborted'))};
   });
 }
-async function dbDelete(id){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).delete(id);tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
-async function dbClear(){const db=await openDB();return new Promise((res,rej)=>{const tx=db.transaction(DB_STORE,'readwrite');tx.objectStore(DB_STORE).clear();tx.oncomplete=()=>{db.close();res()};tx.onabort=tx.onerror=()=>{db.close();rej(tx.error||new Error('transaction aborted'))}})}
+async function mutateClips(ids, change){
+  const db=await openDB();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction([DB_STORE,DB_PROTECTED],'readwrite');
+    const clips=tx.objectStore(DB_STORE), marks=tx.objectStore(DB_PROTECTED);
+    let changed=0;
+    for(const id of ids){
+      const key=Number(id), present=clips.getKey(key);
+      present.onsuccess=()=>{
+        if(present.result===undefined)return;
+        if(change==='protect'){marks.put(true,key);changed++;return;}
+        if(change==='unprotect'){marks.delete(key);changed++;return;}
+        const protection=marks.getKey(key);
+        protection.onsuccess=()=>{
+          if(protection.result===undefined){clips.delete(key);changed++;}
+        };
+      };
+    }
+    tx.oncomplete=()=>{db.close();resolve(changed)};
+    tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||new Error('transaction aborted'))};
+  });
+}
+function dbSetProtection(id,enabled){return mutateClips([id],enabled?'protect':'unprotect')}
 function humanSize(n){if(!n)return'0 MB';return (n/1024/1024).toFixed(1)+' MB'}
 let clipRows=null,clipBusy=false;
 async function renderClips(){
@@ -427,20 +465,21 @@ function showClipRows(){
   if(!clipRows)return;
   const list=$('clipsList'),filter=$('clipFilter').value;
   closePreview();
-  const rows=filter==='all'?clipRows:clipRows.filter(c=>filter==='interrupted'?c.interrupted===true:c.interrupted!==true);
+  const rows=filter==='all'?clipRows:clipRows.filter(c=>filter==='protected'?c.protected===true:filter==='interrupted'?c.interrupted===true:c.interrupted!==true);
   const known=clipRows.filter(c=>Number.isFinite(c.size)&&c.size>0);
+  const protectedCount=clipRows.filter(c=>c.protected===true).length;
   const size=known.reduce((sum,c)=>sum+c.size,0);
-  $('clipsStatus').textContent=`${rows.length} من ${clipRows.length} مقطع • ${known.length<clipRows.length?(known.length?'الحجم المعروف: '+humanSize(size):'الحجم غير متاح'):'حجم المقاطع: '+humanSize(size)}${filter==='all'?'':' • اعرض الكل لمسح المكتبة'}`;
-  $('clearClips').disabled=clipBusy||!clipRows.length||filter!=='all';
-  if(!rows.length){list.innerHTML=clipRows.length?'<div class="empty">لا توجد مقاطع تطابق الحالة المختارة</div>':'<div class="empty">لا توجد فيديوهات بعد</div>';return}
+  $('clipsStatus').textContent=`${rows.length} من ${clipRows.length} مقطع • ${known.length<clipRows.length?(known.length?'الحجم المعروف: '+humanSize(size):'الحجم غير متاح'):'حجم المقاطع: '+humanSize(size)} • المحمية: ${protectedCount}${filter==='all'?'':' • اعرض الكل لحذف غير المحمي'}`;
+  $('clearClips').disabled=clipBusy||clipRows.length===protectedCount||filter!=='all';
+  if(!rows.length){list.innerHTML=clipRows.length?'<div class="empty">لا توجد مقاطع تطابق الفلتر المختار</div>':'<div class="empty">لا توجد فيديوهات بعد</div>';return}
   list.innerHTML='';
   rows.forEach(c=>{
     const div=document.createElement('div');div.className='clipItem';
     const d=new Date(c.created);
-    div.innerHTML=`<div class="clipTop"><b>${d.toLocaleDateString('ar-JO-u-nu-latn')} — ${d.toLocaleTimeString('ar-JO-u-nu-latn',{hour:'2-digit',minute:'2-digit'})}</b><span class="badge">${Number.isFinite(c.size)&&c.size>0?humanSize(c.size):'الحجم غير متاح'}</span></div>
+    div.innerHTML=`<div class="clipTop"><b>${d.toLocaleDateString('ar-JO-u-nu-latn')} — ${d.toLocaleTimeString('ar-JO-u-nu-latn',{hour:'2-digit',minute:'2-digit'})}</b><span class="clipBadgeGroup">${c.protected===true?'<span class="badge protectedBadge">محمي</span>':''}<span class="badge">${Number.isFinite(c.size)&&c.size>0?humanSize(c.size):'الحجم غير متاح'}</span></span></div>
       <div class="clipMeta">المدة ${fmtClock(c.durationMs||0)} • المسافة ${c.distanceKm==null?'—':Number(c.distanceKm).toFixed(2)} كم • أعلى سرعة ${c.maxSpeed??'—'} كم/س • متوسط ${c.avgSpeed??'—'} كم/س${c.interrupted?' • انتهى بسبب انقطاع':''}</div>
       <div class="clipPreview"></div>
-      <div class="clipActions"><button class="dark" aria-expanded="false" data-preview="${c.id}">معاينة</button><button class="light" data-download="${c.id}">تنزيل</button><button data-share="${c.id}">مشاركة</button><button class="danger" data-delete="${c.id}">حذف</button></div>`;
+      <div class="clipActions"><button class="dark" aria-expanded="false" data-preview="${c.id}">معاينة</button><button class="light" data-download="${c.id}">تنزيل</button><button data-share="${c.id}">مشاركة</button><button class="light" data-protect="${c.id}" aria-pressed="${c.protected===true}">${c.protected===true?'إلغاء الحماية':'حماية'}</button><button class="danger" data-delete="${c.id}" ${c.protected===true?'disabled':''}>حذف</button></div>`;
     list.appendChild(div);
   });
 }
@@ -489,22 +528,39 @@ function boot(){loadForm();renderClips();stopCamera('جاهز');updateStats();if
 $('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('downloadRecoveryBtn').onclick=()=>{if(pendingClip)downloadBlob(pendingClip.blob,pendingClip.meta.name)};$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
 $('clipFilter').addEventListener('change',showClipRows);
 $('clearClips').onclick=async()=>{
-  if(clipBusy||!clipRows?.length||$('clipFilter').value!=='all'||!confirm('حذف كل الفيديوهات المحفوظة على هذا الجهاز؟'))return;
+  if(clipBusy||$('clipFilter').value!=='all')return;
+  const ids=(clipRows||[]).filter(c=>c.protected!==true).map(c=>c.id);
+  if(!ids.length||!confirm(`حذف المقاطع غير المحمية المعروضة وعددها ${ids.length}؟ ستبقى المقاطع المحمية.`))return;
   clipBusy=true;$('clearClips').disabled=true;
-  try{await dbClear();toast('تم مسح الفيديوهات');await renderClips()}
-  catch(_){toast('تعذر مسح الفيديوهات؛ لم يتغير السجل')}
+  try{
+    const count=await mutateClips(ids,'delete');
+    toast(count?`عدد المقاطع المحذوفة: ${count}`:'لم تُحذف أي مقاطع؛ ربما تغيّرت المكتبة في تبويب آخر.');
+    await renderClips();
+  }catch(_){toast('تعذر حذف المقاطع؛ لم يتغير السجل')}
   finally{clipBusy=false;showClipRows()}
 };
 $('clipsList').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.preview){previewClip(b);return}
-  if(b.dataset.download)downloadClip(b.dataset.download);
-  if(b.dataset.share)shareClip(b.dataset.share);
-  if(!clipBusy&&b.dataset.delete&&confirm('حذف هذا الفيديو؟')){
-    clipBusy=true;$('clearClips').disabled=true;
-    try{await dbDelete(Number(b.dataset.delete));toast('تم حذف المقطع');await renderClips()}
-    catch(_){toast('تعذر حذف المقطع؛ لم يتغير السجل')}
-    finally{clipBusy=false;showClipRows()}
+  if(b.dataset.download){downloadClip(b.dataset.download);return}
+  if(b.dataset.share){shareClip(b.dataset.share);return}
+  if(clipBusy)return;
+  const protection=b.dataset.protect;
+  const id=protection||b.dataset.delete;
+  if(!id||(!protection&&!confirm('حذف هذا الفيديو؟')))return;
+  const protect=b.getAttribute('aria-pressed')!=='true';
+  clipBusy=true;b.disabled=true;$('clearClips').disabled=true;
+  try{
+    const count=protection?await dbSetProtection(id,protect):await mutateClips([id],'delete');
+    toast(count?(protection?(protect?'تمت حماية المقطع':'أُلغيت حماية المقطع'):'تم حذف المقطع'):'لم يتغير المقطع؛ ربما حُذف أو حُمي في تبويب آخر.');
+    await renderClips();
+  }catch(_){toast('تعذر تغيير المقطع؛ لم يتغير السجل')}
+  finally{
+    clipBusy=false;showClipRows();
+    if(protection){
+      const next=[...$('clipsList').querySelectorAll('[data-protect]')].find(el=>el.dataset.protect===id);
+      (next||$('clipFilter')).focus({preventScroll:true});
+    }
   }
 });
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t.dataset.tab));
