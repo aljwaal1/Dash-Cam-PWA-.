@@ -38,6 +38,18 @@ window.restore=()=>{mock.hidden=false;document.dispatchEvent(new Event('visibili
         page.reload()
         page.locator('[data-tab=clips]').click()
         page.wait_for_function("document.querySelectorAll('.clipItem').length === 1")
+        assert page.locator('#clipsList video[src]').count()==0, 'No eager playback sources'
+        page.locator('[data-preview]').click()
+        video=page.locator('#clipsList video[src]')
+        video.wait_for()
+        page.wait_for_function("document.querySelector('#clipsList video').videoWidth > 0")
+        assert video.count()==1
+        page.locator('[data-preview]').click()
+        assert video.count()==0
+        page.locator('[data-preview]').click()
+        video.wait_for()
+        page.evaluate('hide();restore()')
+        assert video.count()==0
         for width in (320,390,844):
             page.set_viewport_size({'width':width,'height':740 if width<844 else 390})
             for tab in ('home','clips','settings'):
