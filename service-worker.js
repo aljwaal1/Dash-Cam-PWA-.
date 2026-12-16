@@ -1,4 +1,4 @@
-const CACHE_NAME = "dashcam-iphone-pwa-v6";
+const CACHE_NAME = "dashcam-iphone-pwa-v6-a11y-dec16";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {

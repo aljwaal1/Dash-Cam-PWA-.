@@ -40,10 +40,12 @@
     @media(max-width:560px){.top{gap:8px}.brand{gap:9px}.hero{padding:14px}.speedCircle{width:123px;height:123px;margin:12px auto}.speedInner{width:99px;height:99px}.speedNum{font-size:34px}.speedUnit{font-size:11px}.pill{padding:6px 8px;font-size:11px}h1{font-size:20px}}
     .clipActions button[data-protect][aria-pressed=true],.protectedBadge{background:#fef3c7;color:#854d0e}.clipBadgeGroup{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}.clipTop{gap:6px;flex-wrap:wrap}
     @media(prefers-reduced-motion:reduce){.recDot:before{animation:none}}
-  </style>
+  .pwa-sr-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+:where(button,a,input,select,textarea,[tabindex]):focus-visible{outline:2px solid #075985;outline-offset:3px;box-shadow:0 0 0 2px white}
+</style>
 </head>
 <body>
-<div id="toast" class="toast" role="status"></div>
+<div id="toast" class="toast" aria-hidden="true"><div id="toastAnnouncement" class="pwa-sr-status" role="status" aria-live="polite" aria-atomic="true"></div></div>
 <video id="cameraVideo" playsinline muted autoplay></video>
 <div class="app">
   <section id="home" class="page active">
@@ -156,7 +158,7 @@ let trip={speed:null,maxSpeed:null,distanceM:0,lastPos:null,lastFixTime:0,avgSpe
 
 function loadSettings(){try{return Object.assign({quality:'720',fps:'24',overlayStyle:'classic',audioMode:'off',stampName:'Dash Cam'},JSON.parse(localStorage.getItem(STORE)||'{}'))}catch(e){return {quality:'720',fps:'24',overlayStyle:'classic',audioMode:'off',stampName:'Dash Cam'}}}
 function saveSettingsLocal(){localStorage.setItem(STORE,JSON.stringify(settings));}
-function toast(msg){const el=$('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3300)}
+function toast(msg){const announcement=$('toastAnnouncement');announcement.textContent='';clearTimeout(toast.announceTimer);toast.announceTimer=setTimeout(()=>{announcement.textContent=msg},50);const el=$('toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),3300)}
 function pad(n){return String(n).padStart(2,'0')}
 function fmtClock(ms){let s=Math.floor(ms/1000),h=Math.floor(s/3600);s-=h*3600;let m=Math.floor(s/60);s-=m*60;return h>0?`${pad(h)}:${pad(m)}:${pad(s)}`:`${pad(m)}:${pad(s)}`}
 function fileStamp(){const d=new Date();return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`}
