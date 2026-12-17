@@ -32,8 +32,9 @@ window.restore=()=>{mock.hidden=false;document.dispatchEvent(new Event('visibili
         assert 'انقطاع' in page.locator('.clipMeta').inner_text()
         assert page.locator('#recordBtn').is_disabled()
         page.locator('[data-tab=clips]').click()
+        page.locator('[data-download]').click()
         with page.expect_download() as dl:
-            page.locator('[data-download]').click()
+            page.locator('#exportDownload').click()
         assert dl.value.path().stat().st_size > 1000
         page.reload()
         page.locator('[data-tab=clips]').click()
