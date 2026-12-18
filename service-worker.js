@@ -1,4 +1,4 @@
-const CACHE_NAME = "dashcam-iphone-pwa-v7-emergency-protect";
+const CACHE_NAME = "dashcam-iphone-pwa-v8-recovery-actions";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {

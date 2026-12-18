@@ -80,7 +80,15 @@
             <button id="protectRecordingBtn" class="light" type="button" aria-pressed="false" disabled>حماية التسجيل الجاري</button>
             <button id="switchBtn" class="light" disabled>تبديل الكاميرا</button>
           </div>
-          <div class="actions" id="recoveryActions" hidden><button id="retrySaveBtn" class="dark">إعادة محاولة الحفظ</button><button id="downloadRecoveryBtn" class="light">تنزيل المقطع الآن</button></div>
+          <section id="recoveryActions" class="notice warn" hidden aria-label="استعادة مقطع لم يُحفظ">
+            <p id="recoveryStatus" role="status" aria-live="polite"></p>
+            <div class="actions">
+              <button id="retrySaveBtn" type="button" class="dark">إعادة محاولة الحفظ</button>
+              <button id="shareRecoveryBtn" type="button" hidden>مشاركة نسخة المقطع</button>
+              <button id="downloadRecoveryBtn" type="button" class="light">تنزيل المقطع الآن</button>
+              <button id="discardRecoveryBtn" type="button" class="light">متابعة دون حفظ</button>
+            </div>
+          </section>
           <div class="notice warn" style="margin-top:12px"><span class="dangerText">تنبيه أمان:</span> ثبّت الهاتف قبل الانطلاق، ولا تلمس التطبيق أثناء القيادة.</div>
           <div class="notice" id="wakeStatus" style="margin-top:10px">إبقاء الشاشة: جاهز عند بدء التسجيل</div>
         </div>
@@ -209,7 +217,13 @@ function syncControls(){
   protectionButton.textContent=protecting?'سيُحفظ كمقطع محمي':'حماية التسجيل الجاري';
   $('saveSettings').disabled=busy;
   $('cameraBtn').textContent=enabled?'إعادة تشغيل الكاميرا':'تشغيل الكاميرا';
-  $('recoveryActions').hidden=!pendingClip;
+  const recoverable=Boolean(pendingClip?.failed), exporting=Boolean(pendingClip?.sharing);
+  $('recoveryActions').hidden=!recoverable;
+  $('retrySaveBtn').disabled=!recoverable||pendingClip.saving||exporting;
+  $('shareRecoveryBtn').hidden=!pendingClip?.shareArgs;
+  $('shareRecoveryBtn').disabled=!recoverable||pendingClip.saving||exporting;
+  $('downloadRecoveryBtn').disabled=!recoverable||pendingClip.saving||exporting;
+  $('discardRecoveryBtn').disabled=!recoverable||pendingClip.saving||exporting;
 }
 async function startCamera(facing=cameraFacing){
   if(capture||cameraStarting||document.visibilityState!=='visible')return;
@@ -405,8 +419,8 @@ async function finalizeCapture(job){
   cleanCapture(job);await persistPending();
 }
 async function persistPending(){
-  if(!pendingClip||pendingClip.saving)return;
-  const clip=pendingClip;clip.saving=true;$('retrySaveBtn').disabled=true;
+  if(!pendingClip||pendingClip.saving||pendingClip.sharing)return;
+  const clip=pendingClip;clip.saving=true;syncControls();
   try{
     await dbPut(clip.meta,clip.blob,clip.protectOnSave);pendingClip=null;
     $('gpsStatus').textContent=clip.meta.interrupted?'توقف التسجيل • يمكن تشغيل الكاميرا من جديد':$('gpsStatus').textContent;
@@ -414,9 +428,48 @@ async function persistPending(){
     toast(clip.protectOnSave?'حُفظ الفيديو وأُضيف إلى المقاطع المحمية':clip.meta.interrupted?'حُفظ المقطع قبل انقطاع التسجيل':'تم حفظ الفيديو');
     await renderClips();
   }catch(_){
-    $('cameraStatus').textContent='تعذر الحفظ على الجهاز؛ نزّل النسخة قبل إغلاق التطبيق';
-    toast('لم يُحفظ المقطع. نزّله الآن أو حاول الحفظ مرة أخرى.');
-  }finally{clip.saving=false;$('retrySaveBtn').disabled=false;syncControls()}
+    clip.failed=true;
+    if(!clip.shareArgs&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'){
+      try{
+        const file=new File([clip.blob],clip.meta.name,{type:clip.meta.type});
+        const args={files:[file],title:'Dash Cam'};
+        if(navigator.canShare(args))clip.shareArgs=args;
+      }catch{}
+    }
+    $('cameraStatus').textContent='تعذر الحفظ على الجهاز؛ احفظ نسخة قبل إغلاق التطبيق';
+    $('recoveryStatus').textContent='المقطع متاح مؤقتًا في هذه الصفحة. احفظ نسخة أو أعد محاولة الحفظ قبل إغلاقها.';
+    toast('لم يُحفظ المقطع. احفظ نسخة الآن أو حاول الحفظ مرة أخرى.');
+  }finally{clip.saving=false;syncControls()}
+}
+async function sharePending(){
+  const clip=pendingClip;
+  if(!clip?.failed||!clip.shareArgs||clip.saving||clip.sharing)return;
+  clip.sharing=true;syncControls();
+  try{
+    // Called directly by a user tap, without any awaited storage operation.
+    await navigator.share(clip.shareArgs);
+    if(pendingClip===clip)$('recoveryStatus').textContent='أُغلق مربع المشاركة. تأكّد من وجود النسخة؛ المقطع لا يزال متاحًا هنا.';
+  }catch(error){
+    if(pendingClip===clip)$('recoveryStatus').textContent=error?.name==='AbortError'
+      ? 'أُغلقت المشاركة دون حفظ داخل التطبيق. المقطع لا يزال متاحًا.'
+      : 'تعذّرت المشاركة. جرّب تنزيل الملف أو إعادة محاولة الحفظ.';
+  }finally{clip.sharing=false;syncControls()}
+}
+function downloadPending(){
+  const clip=pendingClip;
+  if(!clip?.failed||clip.saving||clip.sharing)return;
+  try{
+    downloadBlob(clip.blob,clip.meta.name);
+    $('recoveryStatus').textContent='طُلب تنزيل المقطع. تأكّد من وجوده في «الملفات»؛ لم تُحذف النسخة المؤقتة.';
+  }catch{$('recoveryStatus').textContent='لم يبدأ التنزيل. جرّب المشاركة أو إعادة محاولة الحفظ.'}
+}
+function discardPending(){
+  const clip=pendingClip;
+  if(!clip?.failed||clip.saving||clip.sharing)return;
+  if(!confirm('هذا المقطع غير محفوظ داخل التطبيق. إن لم تحفظ نسخة، ستفقده. هل تريد المتابعة دون حفظ؟'))return;
+  pendingClip=null;syncControls();
+  $('cameraStatus').textContent=cameraStream?'الكاميرا تعمل • يمكن بدء تسجيل جديد':'شغّل الكاميرا لبدء تسجيل جديد';
+  toast('أُزيل المقطع غير المحفوظ فقط. لم تتغير مكتبة الفيديوهات.');
 }
 
 function openDB(){
@@ -595,7 +648,7 @@ async function exportPrepared(viaShare){
 function show(id){if(id!=='clips'){clipRenderGeneration++;closePreview();closeExport()}document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current')});$(id).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).setAttribute('aria-current','page');window.scrollTo(0,0);if(id==='clips')renderClips();}
 function boot(){loadForm();renderClips();stopCamera('جاهز');updateStats();if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js').catch(()=>{}));}
 $('protectRecordingBtn').onclick=protectRecording;
-$('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('downloadRecoveryBtn').onclick=()=>{if(pendingClip)downloadBlob(pendingClip.blob,pendingClip.meta.name)};$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
+$('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('downloadRecoveryBtn').onclick=downloadPending;$('shareRecoveryBtn').onclick=sharePending;$('discardRecoveryBtn').onclick=discardPending;$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
 $('exportShare').onclick=()=>exportPrepared(true);
 $('exportDownload').onclick=()=>exportPrepared(false);
 $('exportCancel').onclick=closeExport;
