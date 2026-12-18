@@ -1,5 +1,5 @@
-const CACHE_NAME = "dashcam-iphone-pwa-v8-recovery-actions";
-const ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "dashcam-iphone-pwa-v8-recovery-actions-foundation-v1";
+const ASSETS = ["./explapp-base.v1.css", "./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));
