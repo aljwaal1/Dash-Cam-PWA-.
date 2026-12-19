@@ -130,6 +130,8 @@
       <div class="sectionTitle"><h2>الفيديوهات المحفوظة</h2><button id="clearClips" class="light" disabled style="padding:9px 12px" aria-describedby="clipsStatus">حذف غير المحمي</button></div>
       <div class="libraryOverview">
         <div class="field"><label for="clipFilter">حالة المقاطع</label><select id="clipFilter" aria-controls="clipsList"><option value="all">كل المقاطع</option><option value="normal">غير موسومة بانقطاع</option><option value="interrupted">انتهت بسبب انقطاع</option><option value="protected">المقاطع المحمية</option></select></div>
+        <div class="field"><label for="clipPeriod">تاريخ التسجيل</label><select id="clipPeriod" aria-controls="clipsList"><option value="all">كل التواريخ</option><option value="today">اليوم</option><option value="week">آخر 7 أيام</option></select></div>
+        <button id="clipReset" class="light" type="button" hidden>عرض جميع الفيديوهات</button>
         <p class="notice">الحماية تمنع الحذف من داخل التطبيق فقط. نزّل المقاطع المهمة للاحتفاظ بنسخة خارج المتصفح.</p>
         <p id="clipsStatus" class="notice" role="status">جارٍ قراءة المقاطع المحلية…</p>
       </div>
@@ -584,16 +586,29 @@ async function renderClips(){
   catch(_){if(generation===clipRenderGeneration){list.textContent='تعذر قراءة الفيديوهات المحفوظة';$('clipsStatus').textContent='لم تُحسب المساحة؛ أعد فتح تبويب الفيديوهات.'}return}
   showClipRows();
 }
+function filterClipRows(clips,status,period,now=new Date()){
+  const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()-(period==='week'?6:0));
+  const end=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+  return clips.filter(clip=>{
+    const statusMatch=status==='all'||(status==='protected'?clip.protected===true:status==='interrupted'?clip.interrupted===true:clip.interrupted!==true);
+    if(!statusMatch||period==='all')return statusMatch;
+    if(!clip.created)return false;
+    const when=new Date(clip.created);
+    return when>=start&&when<end;
+  });
+}
 function showClipRows(){
   if(!clipRows)return;
-  const list=$('clipsList'),filter=$('clipFilter').value;
+  const list=$('clipsList'),filter=$('clipFilter').value,period=$('clipPeriod').value;
+  const narrowed=filter!=='all'||period!=='all';
   closePreview();
-  const rows=filter==='all'?clipRows:clipRows.filter(c=>filter==='protected'?c.protected===true:filter==='interrupted'?c.interrupted===true:c.interrupted!==true);
+  const rows=filterClipRows(clipRows,filter,period);
+  $('clipReset').hidden=!narrowed;
   const known=clipRows.filter(c=>Number.isFinite(c.size)&&c.size>0);
   const protectedCount=clipRows.filter(c=>c.protected===true).length;
   const size=known.reduce((sum,c)=>sum+c.size,0);
-  $('clipsStatus').textContent=`${rows.length} من ${clipRows.length} مقطع • ${known.length<clipRows.length?(known.length?'الحجم المعروف: '+humanSize(size):'الحجم غير متاح'):'حجم المقاطع: '+humanSize(size)} • المحمية: ${protectedCount}${filter==='all'?'':' • اعرض الكل لحذف غير المحمي'}`;
-  $('clearClips').disabled=clipBusy||clipRows.length===protectedCount||filter!=='all';
+  $('clipsStatus').textContent=`${rows.length} من ${clipRows.length} مقطع • ${known.length<clipRows.length?(known.length?'الحجم المعروف: '+humanSize(size):'الحجم غير متاح'):'حجم المقاطع: '+humanSize(size)} • المحمية: ${protectedCount}${!narrowed?'':' • اعرض الكل لحذف غير المحمي'}`;
+  $('clearClips').disabled=clipBusy||clipRows.length===protectedCount||narrowed;
   if(!rows.length){list.innerHTML=clipRows.length?'<div class="empty">لا توجد مقاطع تطابق الفلتر المختار</div>':'<div class="empty">لا توجد فيديوهات بعد</div>';return}
   list.innerHTML='';
   rows.forEach(c=>{
@@ -685,9 +700,10 @@ $('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPendin
 $('exportShare').onclick=()=>exportPrepared(true);
 $('exportDownload').onclick=()=>exportPrepared(false);
 $('exportCancel').onclick=closeExport;
-$('clipFilter').addEventListener('change',()=>{closeExport();showClipRows()});
+for(const id of ['clipFilter','clipPeriod'])$(id).addEventListener('change',()=>{closeExport();showClipRows()});
+$('clipReset').onclick=()=>{$('clipFilter').value='all';$('clipPeriod').value='all';closeExport();showClipRows();$('clipFilter').focus({preventScroll:true})};
 $('clearClips').onclick=async()=>{
-  if(clipBusy||$('clipFilter').value!=='all')return;
+  if(clipBusy||$('clipFilter').value!=='all'||$('clipPeriod').value!=='all')return;
   const ids=(clipRows||[]).filter(c=>c.protected!==true).map(c=>c.id);
   if(!ids.length||!confirm(`حذف المقاطع غير المحمية المعروضة وعددها ${ids.length}؟ ستبقى المقاطع المحمية.`))return;
   closeExport();clipBusy=true;$('clearClips').disabled=true;

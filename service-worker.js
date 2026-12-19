@@ -1,4 +1,4 @@
-const CACHE_NAME = "dashcam-iphone-pwa-v9-protected-recovery-dec19";
+const CACHE_NAME = "dashcam-iphone-pwa-v10-clip-period-dec19";
 const ASSETS = ["./explapp-base.v1.css", "./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
