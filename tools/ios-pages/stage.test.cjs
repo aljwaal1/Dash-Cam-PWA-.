@@ -17,6 +17,19 @@ test('build excludes unrelated files and preserves runtime bytes', () => {
   assert.equal(actual.get('.nojekyll').length, 0);
 });
 
+test('native reminder control and both runtime files are staged and available offline', () => {
+  const payload = stage.buildPayload(read);
+  const html = payload.get('index.html').toString();
+  const worker = payload.get(stage.WORKER).toString();
+  assert.match(html, /data-explapp-reminder\b[^>]*aria-haspopup="dialog"/);
+  assert.match(worker, /native-reminders-dec19/);
+  for (const name of ['explapp-reminders.css','explapp-reminders.js']) {
+    assert.ok(payload.get(name)?.length, name);
+    assert.ok(html.includes('./' + name), name);
+    assert.ok(worker.includes('"' + './' + name + '"'), name);
+  }
+});
+
 test('build rejects an offline dependency outside the allowlist', () => {
   assert.throws(() => stage.buildPayload(name => name === stage.WORKER
     ? Buffer.from(read(name).toString().replace(/(ASSETS\s*=\s*)\[/, '$1["./outside-fixture.js",'))

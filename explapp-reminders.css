@@ -1,0 +1,27 @@
+/* Scoped styles: coexists with the app theme, safe areas and older PWA controls. */
+.explapp-r-dialog{color-scheme:light dark;--r-bg:#fff;--r-ink:#142921;--r-line:#82988f;--r-soft:#ecf5ef;--r-accent:#0b604a;--r-on:#fff;--r-error:#9d102b;box-sizing:border-box;color:var(--r-ink);background:var(--r-bg);border:1px solid var(--r-line);border-radius:20px;width:min(440px,calc(100% - 24px));max-height:calc(100vh - 32px);max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:16px;overflow:auto;margin:auto;font:400 1rem/1.55 system-ui,sans-serif;text-align:start;overscroll-behavior:contain}
+.explapp-r-dialog:not([open]){display:none}
+.explapp-r-dialog::backdrop{background:rgba(8,21,18,.64)}
+@media(prefers-color-scheme:dark){.explapp-r-dialog{--r-bg:#14251f;--r-ink:#f1fbf6;--r-line:#82a094;--r-soft:#203d32;--r-accent:#8de3c2;--r-on:#102a20;--r-error:#ffc1cb}}
+.explapp-r-dialog *, .explapp-r-dialog *::before,.explapp-r-dialog *::after{box-sizing:border-box}
+.explapp-r-dialog .explapp-r-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.explapp-r-dialog h2{font-size:1.2rem;color:var(--r-ink);margin:0}
+.explapp-r-dialog p{margin:8px 0;font:inherit}
+.explapp-r-dialog .explapp-r-note{font-size:.875rem}
+.explapp-r-dialog .explapp-r-form{display:grid;gap:8px;margin:0;padding:0;min-width:0}
+.explapp-r-dialog .explapp-r-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;min-width:0}
+.explapp-r-dialog label{display:grid;gap:3px;min-width:0;margin:0;color:var(--r-ink);font:inherit}
+.explapp-r-dialog input,.explapp-r-dialog select,.explapp-r-dialog textarea{display:block;width:100%;min-width:0;min-height:44px;margin:0;padding:6px 8px;border:1px solid var(--r-line);border-radius:9px;background:var(--r-bg);color:var(--r-ink);font:inherit;font-size:16px}
+.explapp-r-dialog input::-webkit-date-and-time-value{min-height:1.4em;text-align:start}
+.explapp-r-dialog [hidden]{display:none!important}
+.explapp-r-dialog button,.explapp-r-dialog .explapp-r-btn{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:6px 10px;border:1px solid var(--r-line);border-radius:10px;color:var(--r-ink);background:var(--r-soft);font:inherit;font-size:.9rem;font-weight:650;text-align:center;text-decoration:none;cursor:pointer;margin:0}
+.explapp-r-dialog #explapp-r-share{background:var(--r-accent);color:var(--r-on);border-color:var(--r-accent)}
+.explapp-r-dialog .explapp-r-close{padding:0;font-size:1.5rem}
+.explapp-r-dialog :focus-visible{outline:2px solid var(--r-accent);outline-offset:2px}
+.explapp-r-dialog .explapp-r-actions{display:flex;flex-wrap:wrap;gap:7px}
+.explapp-r-dialog .explapp-r-actions>*{flex:1 0 113px}
+.explapp-r-dialog #explapp-r-status{font-size:.875rem;margin:0;overflow-wrap:anywhere}
+.explapp-r-dialog #explapp-r-status:empty{display:none}
+.explapp-r-dialog .explapp-r-error{color:var(--r-error);font-weight:650}
+.explapp-r-dialog details{border-top:1px solid var(--r-line);margin-top:6px}
+.explapp-r-dialog summary{min-height:44px;align-content:center;font-weight:690;cursor:pointer;color:var(--r-ink)}

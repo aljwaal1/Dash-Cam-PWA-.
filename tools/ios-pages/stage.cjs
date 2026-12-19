@@ -6,6 +6,8 @@ const ALLOWLIST = Object.freeze([
   "index.html",
   "manifest.json",
   "explapp-base.v1.css",
+  "explapp-reminders.css",
+  "explapp-reminders.js",
   "service-worker.js",
   "icon-192.png",
   "icon-512.png"
