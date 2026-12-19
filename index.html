@@ -39,7 +39,7 @@
     #recoveryActions[hidden]{display:none}
     .libraryOverview{display:grid;gap:6px;margin:10px 0 14px}.libraryOverview .field{margin-bottom:0}.libraryOverview select{min-height:44px}.clipActions{grid-template-columns:repeat(2,minmax(0,1fr))}@media(min-width:540px){.clipActions{grid-template-columns:repeat(5,minmax(0,1fr))}}
     @media(max-width:560px){.top{gap:8px}.brand{gap:9px}.hero{padding:14px}.speedCircle{width:123px;height:123px;margin:12px auto}.speedInner{width:99px;height:99px}.speedNum{font-size:34px}.speedUnit{font-size:11px}.pill{padding:6px 8px;font-size:11px}h1{font-size:20px}}
-    .clipActions button[data-protect][aria-pressed=true],.protectedBadge{background:#fef3c7;color:#854d0e}.clipBadgeGroup{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}.clipTop{gap:6px;flex-wrap:wrap}
+    .clipActions button[data-protect][aria-pressed=true],.protectedBadge,#protectPendingBtn[aria-pressed=true]{background:#fef3c7;color:#854d0e}.clipBadgeGroup{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}.clipTop{gap:6px;flex-wrap:wrap}
     @media(prefers-reduced-motion:reduce){.recDot:before{animation:none}}
   .pwa-sr-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 :where(button,a,input,select,textarea,[tabindex]):focus-visible{outline:2px solid #075985;outline-offset:3px;box-shadow:0 0 0 2px white}
@@ -101,6 +101,7 @@
             <p id="recoveryStatus" role="status" aria-live="polite"></p>
             <div class="actions">
               <button id="retrySaveBtn" type="button" class="dark">إعادة محاولة الحفظ</button>
+              <button id="protectPendingBtn" type="button" class="light" aria-pressed="false">حماية عند الحفظ</button>
               <button id="shareRecoveryBtn" type="button" hidden>مشاركة نسخة المقطع</button>
               <button id="downloadRecoveryBtn" type="button" class="light">تنزيل المقطع الآن</button>
               <button id="discardRecoveryBtn" type="button" class="light">متابعة دون حفظ</button>
@@ -237,6 +238,11 @@ function syncControls(){
   const recoverable=Boolean(pendingClip?.failed), exporting=Boolean(pendingClip?.sharing);
   $('recoveryActions').hidden=!recoverable;
   $('retrySaveBtn').disabled=!recoverable||pendingClip.saving||exporting;
+  const protectPendingButton=$('protectPendingBtn');
+  protectPendingButton.disabled=!recoverable||pendingClip.saving||exporting;
+  const pendingProtected=Boolean(pendingClip?.protectOnSave);
+  protectPendingButton.setAttribute('aria-pressed',String(pendingProtected));
+  protectPendingButton.textContent=pendingProtected?'مُحدد للحماية عند الحفظ':'حماية عند الحفظ';
   $('shareRecoveryBtn').hidden=!pendingClip?.shareArgs;
   $('shareRecoveryBtn').disabled=!recoverable||pendingClip.saving||exporting;
   $('downloadRecoveryBtn').disabled=!recoverable||pendingClip.saving||exporting;
@@ -435,15 +441,19 @@ async function finalizeCapture(job){
   pendingClip={blob,protectOnSave:job.protectOnSave,meta:{id:job.startedAt,created:new Date(job.startedAt).toISOString(),name:'dashcam-'+fileStamp()+'.'+(type.includes('mp4')?'mp4':'webm'),type,size:blob.size,durationMs:Math.max(0,(job.stoppedAt||Date.now())-job.startedAt),interrupted:job.interrupted||!job.stoppedAt,...(job.metrics||{maxSpeed:null,avgSpeed:null,distanceKm:null})}};
   cleanCapture(job);await persistPending();
 }
+function togglePendingProtection(){
+  const clip=pendingClip;
+  if(!clip?.failed||clip.saving||clip.sharing)return;
+  clip.protectOnSave=!clip.protectOnSave;
+  syncControls();
+  toast(clip.protectOnSave?'سيُحمى المقطع عند نجاح الحفظ.':'أُلغي طلب حماية المقطع عند الحفظ.');
+}
 async function persistPending(){
   if(!pendingClip||pendingClip.saving||pendingClip.sharing)return;
   const clip=pendingClip;clip.saving=true;syncControls();
   try{
-    await dbPut(clip.meta,clip.blob,clip.protectOnSave);pendingClip=null;
-    $('gpsStatus').textContent=clip.meta.interrupted?'توقف التسجيل • يمكن تشغيل الكاميرا من جديد':$('gpsStatus').textContent;
-    $('cameraStatus').textContent=clip.meta.interrupted?'حُفظ المقطع حتى لحظة الانقطاع':'تم حفظ الفيديو';
-    toast(clip.protectOnSave?'حُفظ الفيديو وأُضيف إلى المقاطع المحمية':clip.meta.interrupted?'حُفظ المقطع قبل انقطاع التسجيل':'تم حفظ الفيديو');
-    await renderClips();
+    await dbPut(clip.meta,clip.blob,clip.protectOnSave);
+    pendingClip=null;
   }catch(_){
     clip.failed=true;
     if(!clip.shareArgs&&typeof navigator.share==='function'&&typeof navigator.canShare==='function'){
@@ -456,7 +466,13 @@ async function persistPending(){
     $('cameraStatus').textContent='تعذر الحفظ على الجهاز؛ احفظ نسخة قبل إغلاق التطبيق';
     $('recoveryStatus').textContent='المقطع متاح مؤقتًا في هذه الصفحة. احفظ نسخة أو أعد محاولة الحفظ قبل إغلاقها.';
     toast('لم يُحفظ المقطع. احفظ نسخة الآن أو حاول الحفظ مرة أخرى.');
+    return;
   }finally{clip.saving=false;syncControls()}
+  // A successful write is durable even if refreshing the library fails afterwards.
+  $('gpsStatus').textContent=clip.meta.interrupted?'توقف التسجيل • يمكن تشغيل الكاميرا من جديد':$('gpsStatus').textContent;
+  $('cameraStatus').textContent=clip.meta.interrupted?'حُفظ المقطع حتى لحظة الانقطاع':'تم حفظ الفيديو';
+  toast(clip.protectOnSave?'حُفظ الفيديو وأُضيف إلى المقاطع المحمية':clip.meta.interrupted?'حُفظ المقطع قبل انقطاع التسجيل':'تم حفظ الفيديو');
+  try{await renderClips()}catch{$('clipsStatus').textContent='حُفظ المقطع، لكن تعذّر تحديث المكتبة. افتح السجل مجددًا.'}
 }
 async function sharePending(){
   const clip=pendingClip;
@@ -665,7 +681,7 @@ async function exportPrepared(viaShare){
 function show(id){if(id!=='clips'){clipRenderGeneration++;closePreview();closeExport()}document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));document.querySelectorAll('.tab').forEach(t=>{t.classList.remove('active');t.removeAttribute('aria-current')});$(id).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).classList.add('active');document.querySelector(`.tab[data-tab="${id}"]`).setAttribute('aria-current','page');window.scrollTo(0,0);if(id==='clips')renderClips();}
 function boot(){loadForm();renderClips();stopCamera('جاهز');updateStats();if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js').catch(()=>{}));}
 $('protectRecordingBtn').onclick=protectRecording;
-$('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('downloadRecoveryBtn').onclick=downloadPending;$('shareRecoveryBtn').onclick=sharePending;$('discardRecoveryBtn').onclick=discardPending;$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
+$('cameraBtn').onclick=()=>startCamera();$('retrySaveBtn').onclick=persistPending;$('protectPendingBtn').onclick=togglePendingProtection;$('downloadRecoveryBtn').onclick=downloadPending;$('shareRecoveryBtn').onclick=sharePending;$('discardRecoveryBtn').onclick=discardPending;$('recordBtn').onclick=startRecording;$('stopBtn').onclick=stopRecording;$('switchBtn').onclick=switchCamera;$('saveSettings').onclick=saveSettingsFromForm;
 $('exportShare').onclick=()=>exportPrepared(true);
 $('exportDownload').onclick=()=>exportPrepared(false);
 $('exportCancel').onclick=closeExport;
